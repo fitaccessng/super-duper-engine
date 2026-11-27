@@ -69,6 +69,10 @@ All routes are served under `/api`. Request IDs are random opaque public identif
 
 See [backend/README.md](./backend/README.md) for request/response details, environment configuration, expiry behavior, and security notes.
 
+## Search and link previews
+
+The frontend sets page-specific titles and descriptions and provides Open Graph and Twitter card metadata. Since this application contains private authentication flows rather than public content, all routes are marked `noindex` and `robots.txt` disallows crawling. Do not remove these privacy directives unless the app is intentionally redesigned to include public, indexable pages.
+
 ## Scripts and validation
 
 ```sh
