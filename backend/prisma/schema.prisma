@@ -1,0 +1,106 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+model User {
+  id           String           @id @default(uuid()) @db.Uuid
+  userId       String           @unique
+  email        String           @unique
+  passwordHash String
+  emailVerified Boolean        @default(false)
+  active       Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  loginApprovals LoginApproval[]
+  otpVerifications OtpVerification[]
+  sessions     Session[]
+
+  @@index([active])
+}
+
+model LoginApproval {
+  id                       String           @id @default(uuid()) @db.Uuid
+  publicId                 String           @unique @db.VarChar(64)
+  userId                   String           @db.Uuid
+  status                   ApprovalStatus   @default(PENDING)
+  rememberMe               Boolean          @default(false)
+  expiresAt                DateTime
+  decidedAt                DateTime?
+  decidedByTelegramUserId  String?
+  currentOtpVerificationId String?          @unique @db.Uuid
+  createdAt                DateTime         @default(now())
+  user                     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  otpVerifications         OtpVerification[] @relation("LoginOtpVerifications")
+  currentOtpVerification   OtpVerification? @relation("CurrentLoginOtp", fields: [currentOtpVerificationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status, expiresAt])
+}
+
+model OtpVerification {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String            @db.Uuid
+  loginApprovalId  String            @db.Uuid
+  codeHash         String
+  expiresAt        DateTime
+  consumedAt       DateTime?
+  attempts         Int               @default(0)
+  createdAt        DateTime          @default(now())
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  loginApproval    LoginApproval     @relation("LoginOtpVerifications", fields: [loginApprovalId], references: [id], onDelete: Cascade)
+  currentForLogin  LoginApproval?    @relation("CurrentLoginOtp")
+  otpApprovals     OtpApproval[]
+
+  @@index([loginApprovalId, createdAt])
+  @@index([expiresAt])
+}
+
+model OtpApproval {
+  id                      String         @id @default(uuid()) @db.Uuid
+  publicId                String         @unique @db.VarChar(64)
+  otpVerificationId       String         @db.Uuid
+  status                  ApprovalStatus @default(PENDING)
+  expiresAt               DateTime
+  decidedAt               DateTime?
+  decidedByTelegramUserId String?
+  sessionIssuedAt         DateTime?
+  createdAt               DateTime       @default(now())
+  otpVerification         OtpVerification @relation(fields: [otpVerificationId], references: [id], onDelete: Cascade)
+  sessions                Session[]
+
+  @@index([status, expiresAt])
+}
+
+model Session {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String       @db.Uuid
+  otpApprovalId  String?      @db.Uuid
+  secretHash     String       @unique @db.VarChar(64)
+  createdAt      DateTime     @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  lastSeenAt     DateTime?
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  otpApproval    OtpApproval? @relation(fields: [otpApprovalId], references: [id], onDelete: SetNull)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model TelegramUpdate {
+  updateId   BigInt   @id
+  processedAt DateTime @default(now())
+}

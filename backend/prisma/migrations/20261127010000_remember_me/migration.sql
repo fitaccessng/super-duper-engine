@@ -1,0 +1,2 @@
+ALTER TABLE "LoginApproval"
+ADD COLUMN "rememberMe" BOOLEAN NOT NULL DEFAULT false;

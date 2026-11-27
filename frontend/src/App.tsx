@@ -1,0 +1,33 @@
+import { useEffect, useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { StartupLoader } from "./components/StartupLoader";
+import { ProtectedRoute } from "./components/ProtectedRoute";
+import { AuthenticationSuccessPage } from "./pages/AuthenticationSuccessPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { LoginPage } from "./pages/LoginPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+import { OTPVerificationPage } from "./pages/OTPVerificationPage";
+import { UnauthorizedPage } from "./pages/UnauthorizedPage";
+
+export default function App() {
+  const [isStarting, setIsStarting] = useState(true);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setIsStarting(false), 1600);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  if (isStarting) return <StartupLoader />;
+
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/login" replace />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/verify" element={<OTPVerificationPage />} />
+      <Route path="/success" element={<AuthenticationSuccessPage />} />
+      <Route path="/dashboard" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
+      <Route path="/unauthorized" element={<UnauthorizedPage />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
+  );
+}
