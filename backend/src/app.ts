@@ -14,13 +14,18 @@ import blogHtmlRouter from "./routes/blog-html.js";
 
 export const app = express();
 
-if (env.TRUSTED_PROXIES) {
+if (env.TRUST_PROXY_HOPS !== undefined) {
+  app.set("trust proxy", env.TRUST_PROXY_HOPS);
+} else if (env.TRUSTED_PROXIES) {
   const proxies = env.TRUSTED_PROXIES.split(",").map((entry) => entry.trim()).filter(Boolean);
   app.set("trust proxy", proxies);
 }
 
 app.disable("x-powered-by");
 app.use(helmet());
+app.get("/healthz", (_req, res) => {
+  res.json({ status: "ok" });
+});
 app.use((req, _res, next) => {
   if (isProduction && !req.secure) {
     next(new HttpError(426, "HTTPS is required."));
@@ -31,9 +36,6 @@ app.use((req, _res, next) => {
 app.use(express.json({ limit: "128kb", strict: true }));
 app.use(cookieParser());
 
-app.get("/healthz", (_req, res) => {
-  res.json({ status: "ok" });
-});
 app.get("/robots.txt", robotsHandler);
 app.get("/sitemap.xml", sitemapHandler);
 app.use("/api/auth", authRouter);

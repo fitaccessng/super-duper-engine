@@ -124,6 +124,8 @@ Set backend `TRUSTED_PROXIES` only to the actual reverse-proxy IPs and `APP_ORIG
 
 Connect this repository in DockHive and ask Drone to deploy the root `Dockerfile`. It builds both apps into one service: Express serves the Vite SPA, API, and indexable blog pages on port `3000`. Container startup applies committed Prisma migrations before starting the API. Configure DockHive's service port as `3000` and use the generated public HTTPS origin for `APP_ORIGIN`.
 
+If DockHive reports that a region is not accepting new apps, select `global-1` for the new app. For the CLI, set it as the default with `hivepod config set region global-1`, or pass `--region global-1` to `hivepod deploy`. This CLI setting does not change an existing app's region; in the DockHive dashboard, choose `global-1` in the deployment's region selector.
+
 Add these values in DockHive's encrypted app environment settings; do not commit them or copy local `.env` files into the deployment:
 
 - `APP_ORIGIN`: the exact public origin, for example `https://your-app.dockhive.app` (no path or trailing slash).
@@ -140,6 +142,14 @@ Add these values in DockHive's encrypted app environment settings; do not commit
 The Docker build accepts `VITE_SUPPORT_EMAIL` as a build argument (defaults to `support@example.com`). After Drone deploys and provides the public URL, configure the Telegram webhook by calling `POST /api/telegram/set-webhook` with the `X-Telegram-Setup-Token` header from a trusted operator environment. Do not place that token in a URL or browser code.
 
 Before deploying, ensure the database password and any previously disclosed bot token have been rotated. The container applies database migrations on startup; keep production backups and avoid running multiple application versions with incompatible schema changes concurrently.
+
+## Deploying on Railway
+
+Deploy the repository root using the included `Dockerfile` (Railway detects it automatically). The container builds and serves both frontend and backend, applies Prisma migrations before server startup, and uses Railway's injected `PORT`. The Railway health check is configured at `/healthz`; that lightweight endpoint is intentionally available before the HTTPS-forwarding check.
+
+Set the same required backend environment variables listed above in Railway's service Variables. Also set `TRUST_PROXY_HOPS=1` so Express recognizes Railway's single trusted ingress proxy and sees the original HTTPS scheme. Do not set `TRUSTED_PROXIES` at the same time. Set `APP_ORIGIN` to the exact Railway public HTTPS origin and `TELEGRAM_WEBHOOK_URL` to `${APP_ORIGIN}/api/telegram/webhook`. Keep `DATABASE_URL` reachable from Railway and rotate credentials previously shared in chat.
+
+If Railway still shows “Application failed to respond”, inspect the deployment's **Build Logs** and **Deploy Logs**. Startup validates all required variables before it binds the port, then runs `prisma migrate deploy`; a missing environment variable or an unreachable PostgreSQL server will cause startup to exit. Confirm the logs show `server.started`, the service is listening on Railway's injected `PORT`, and the `/healthz` check returns HTTP 200. Never paste secret values when sharing logs.
 
 ## Scripts and validation
 

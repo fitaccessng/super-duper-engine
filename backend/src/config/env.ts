@@ -35,6 +35,7 @@ const schema = z.object({
   SMTP_USER: z.string().min(1),
   SMTP_PASSWORD: z.string().min(1),
   SMTP_FROM: z.string().min(3),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).optional(),
   TRUSTED_PROXIES: z.string().optional()
 }).superRefine((values, ctx) => {
   if (values.NODE_ENV === "production" && !values.APP_ORIGIN.startsWith("https://")) {
