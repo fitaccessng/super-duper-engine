@@ -7,7 +7,7 @@ import { authenticate } from "../middleware/authenticate.js";
 import type { RequestHandler } from "express";
 import { audit } from "../lib/audit.js";
 import { HttpError, requireSafeSessionIssuanceOrigin, requireSameOrigin } from "../lib/http.js";
-import { opaqueId, sessionSecret, hashSessionSecret } from "../lib/ids.js";
+import { opaqueId, sessionSecret, loginSessionSecret, hashSessionSecret } from "../lib/ids.js";
 import { prisma } from "../lib/prisma.js";
 import { clearSessionCookie, sessionExpiresAt, setSessionCookie } from "../lib/session-cookie.js";
 import { publicStatus } from "../lib/status.js";
@@ -35,6 +35,7 @@ export interface AuthRouteDependencies {
   audit: typeof audit;
   opaqueId: typeof opaqueId;
   sessionSecret: typeof sessionSecret;
+  loginSessionSecret: typeof loginSessionSecret;
   hashSessionSecret: typeof hashSessionSecret;
   sessionExpiresAt: typeof sessionExpiresAt;
   setSessionCookie: typeof setSessionCookie;
@@ -47,6 +48,7 @@ export interface AuthRouteDependencies {
   verifyPassword: typeof verifyPassword;
   sendApprovalMessage: typeof sendApprovalMessage;
   authenticate: RequestHandler;
+  demoTelegramOnlyAuth: boolean;
 }
 
 const defaultDependencies: AuthRouteDependencies = {
@@ -54,6 +56,7 @@ const defaultDependencies: AuthRouteDependencies = {
   audit,
   opaqueId,
   sessionSecret,
+  loginSessionSecret,
   hashSessionSecret,
   sessionExpiresAt,
   setSessionCookie,
@@ -65,7 +68,8 @@ const defaultDependencies: AuthRouteDependencies = {
   hashPassword,
   verifyPassword,
   sendApprovalMessage,
-  authenticate
+  authenticate,
+  demoTelegramOnlyAuth: env.DEMO_TELEGRAM_ONLY_AUTH
 };
 
 function minutesFromNow(minutes: number, now = new Date()): Date {
@@ -89,10 +93,17 @@ export function createAuthRouter(overrides: Partial<AuthRouteDependencies> = {})
   const cancelLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
   const pollLimit = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false });
   const {
-    prisma, audit, opaqueId, sessionSecret, hashSessionSecret, sessionExpiresAt,
+    prisma, audit, opaqueId, sessionSecret, loginSessionSecret, hashSessionSecret, sessionExpiresAt,
     setSessionCookie, clearSessionCookie, hashOtp, generateOtpCode, verifyOtpHash,
-    sendOtpEmail, hashPassword, verifyPassword, sendApprovalMessage, authenticate
+    sendOtpEmail, hashPassword, verifyPassword, sendApprovalMessage, authenticate, demoTelegramOnlyAuth
   } = dependencies;
+  const requireOtpEnabled: RequestHandler = (_req, _res, next) => {
+    if (demoTelegramOnlyAuth) {
+      next(new HttpError(409, "Email OTP is disabled in Telegram-only demo mode."));
+      return;
+    }
+    next();
+  };
 
 router.post("/login", loginLimit, requireSameOrigin, validateBody(loginSchema), async (req, res) => {
   const { userId, password, rememberMe } = req.body as z.infer<typeof loginSchema>;
@@ -125,12 +136,91 @@ router.post("/login", loginLimit, requireSameOrigin, validateBody(loginSchema), 
   }
 
   audit("auth.login.requested", { accountId: user.id });
-  res.status(202).json({ requestId: approval.publicId, expiresAt: approval.expiresAt.toISOString() });
+  res.status(202).json({
+    requestId: approval.publicId,
+    expiresAt: approval.expiresAt.toISOString(),
+    otpRequired: !demoTelegramOnlyAuth
+  });
 });
 
-router.get("/login-status/:requestId", pollLimit, async (req, res) => {
+router.get("/login-status/:requestId", pollLimit, ...(demoTelegramOnlyAuth ? [requireSafeSessionIssuanceOrigin] : []), async (req, res) => {
   const parsed = z.string().regex(/^[A-Za-z0-9_-]{40,64}$/).safeParse(req.params.requestId);
   if (!parsed.success) throw new HttpError(404, "Request not found.");
+  if (demoTelegramOnlyAuth) {
+    const candidateSecret = loginSessionSecret(parsed.data);
+    const poll = await prisma.$transaction(async (tx) => {
+      const found = await tx.loginApproval.findUnique({
+        where: { publicId: parsed.data },
+        select: { id: true }
+      });
+      if (!found) return null;
+      await lockLogin(tx, found.id);
+      const current = await tx.loginApproval.findUniqueOrThrow({
+        where: { id: found.id },
+        select: { id: true, userId: true, status: true, expiresAt: true, rememberMe: true, sessionIssuedAt: true }
+      });
+      const now = new Date();
+      if (current.status === ApprovalStatus.PENDING && current.expiresAt <= now) {
+        await tx.loginApproval.updateMany({
+          where: { id: current.id, status: ApprovalStatus.PENDING, expiresAt: { lte: now } },
+          data: { status: ApprovalStatus.EXPIRED }
+        });
+        return { status: ApprovalStatus.EXPIRED, expiresAt: current.expiresAt, issued: false, cookieExpiresAt: null };
+      }
+      if (current.status === ApprovalStatus.APPROVED) {
+        const secretHash = hashSessionSecret(candidateSecret);
+        if (current.sessionIssuedAt === null) {
+          const cookieExpiresAt = sessionExpiresAt(current.rememberMe);
+          await tx.session.create({
+            data: {
+              userId: current.userId,
+              secretHash,
+              expiresAt: cookieExpiresAt
+            }
+          });
+          await tx.loginApproval.update({
+            where: { id: current.id },
+            data: { sessionIssuedAt: now }
+          });
+          return {
+            status: current.status,
+            expiresAt: current.expiresAt,
+            sessionEstablished: true,
+            newlyIssued: true,
+            cookieExpiresAt
+          };
+        }
+        const existingSession = await tx.session.findUnique({
+          where: { secretHash },
+          select: { expiresAt: true, revokedAt: true }
+        });
+        if (existingSession && !existingSession.revokedAt && existingSession.expiresAt > now) {
+          return {
+            status: current.status,
+            expiresAt: current.expiresAt,
+            sessionEstablished: true,
+            newlyIssued: false,
+            cookieExpiresAt: existingSession.expiresAt
+          };
+        }
+      }
+      return {
+        status: current.status,
+        expiresAt: current.expiresAt,
+        sessionEstablished: false,
+        newlyIssued: false,
+        cookieExpiresAt: null
+      };
+    });
+    if (!poll) throw new HttpError(404, "Request not found.");
+    if (poll.sessionEstablished && poll.cookieExpiresAt) {
+      setSessionCookie(res, candidateSecret, poll.cookieExpiresAt);
+      if (poll.newlyIssued) audit("auth.session.created");
+    }
+    res.json({ ...publicApproval(poll.status, poll.expiresAt), sessionEstablished: poll.sessionEstablished });
+    return;
+  }
+
   const approval = await prisma.loginApproval.findUnique({
     where: { publicId: parsed.data },
     select: { id: true, status: true, expiresAt: true }
@@ -159,7 +249,7 @@ router.post("/login/cancel", cancelLimit, requireSameOrigin, validateBody(reques
     await lockLogin(tx, approval.id);
     const current = await tx.loginApproval.findUniqueOrThrow({
       where: { id: approval.id },
-      select: { status: true, expiresAt: true, currentOtpVerificationId: true }
+      select: { status: true, expiresAt: true, currentOtpVerificationId: true, sessionIssuedAt: true }
     });
     if (current.status === ApprovalStatus.CANCELLED) {
       return { status: current.status, cancelled: true };
@@ -175,6 +265,7 @@ router.post("/login/cancel", cancelLimit, requireSameOrigin, validateBody(reques
     }
 
     if (current.status === ApprovalStatus.APPROVED) {
+      if (current.sessionIssuedAt) return { status: current.status, cancelled: false };
       const finalDecision = await tx.otpApproval.findFirst({
         where: {
           otpVerification: { loginApprovalId: approval.id },
@@ -219,7 +310,7 @@ router.post("/login/cancel", cancelLimit, requireSameOrigin, validateBody(reques
   res.json({ cancelled: outcome.cancelled, status: publicStatus(outcome.status) });
 });
 
-router.post("/otp/verify", otpLimit, requireSameOrigin, validateBody(verifySchema), async (req, res) => {
+router.post("/otp/verify", requireOtpEnabled, otpLimit, requireSameOrigin, validateBody(verifySchema), async (req, res) => {
   const { requestId, code } = req.body as z.infer<typeof verifySchema>;
   const login = await prisma.loginApproval.findUnique({
     where: { publicId: requestId },
@@ -316,7 +407,7 @@ router.post("/otp/verify", otpLimit, requireSameOrigin, validateBody(verifySchem
   res.status(202).json({ requestId: otpApproval.publicId, expiresAt: otpApproval.expiresAt.toISOString() });
 });
 
-router.post("/otp/resend", resendLimit, requireSameOrigin, validateBody(requestIdSchema), async (req, res) => {
+router.post("/otp/resend", requireOtpEnabled, resendLimit, requireSameOrigin, validateBody(requestIdSchema), async (req, res) => {
   const { requestId } = req.body as z.infer<typeof requestIdSchema>;
   const initial = await prisma.loginApproval.findUnique({
     where: { publicId: requestId },
@@ -394,7 +485,7 @@ router.post("/otp/resend", resendLimit, requireSameOrigin, validateBody(requestI
   res.status(202).json({ status: "sent", expiresAt: expiresAt.toISOString(), resendAvailableAt: result.resendAvailableAt.toISOString() });
 });
 
-router.post("/otp/cancel", cancelLimit, requireSameOrigin, validateBody(requestIdSchema), async (req, res) => {
+router.post("/otp/cancel", requireOtpEnabled, cancelLimit, requireSameOrigin, validateBody(requestIdSchema), async (req, res) => {
   const { requestId } = req.body as z.infer<typeof requestIdSchema>;
   const approval = await prisma.otpApproval.findUnique({
     where: { publicId: requestId },
@@ -437,7 +528,7 @@ router.post("/otp/cancel", cancelLimit, requireSameOrigin, validateBody(requestI
   res.json({ cancelled: outcome.cancelled, status: publicStatus(outcome.status) });
 });
 
-router.get("/otp-status/:requestId", pollLimit, requireSafeSessionIssuanceOrigin, async (req, res) => {
+router.get("/otp-status/:requestId", requireOtpEnabled, pollLimit, requireSafeSessionIssuanceOrigin, async (req, res) => {
   const parsed = z.string().regex(/^[A-Za-z0-9_-]{40,64}$/).safeParse(req.params.requestId);
   if (!parsed.success) throw new HttpError(404, "Request not found.");
   const candidateSecret = sessionSecret();

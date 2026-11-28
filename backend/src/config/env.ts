@@ -5,6 +5,14 @@ const booleanFromString = z
   .enum(["true", "false"])
   .default("false")
   .transform((value) => value === "true");
+const optionalNonEmptyString = z.preprocess(
+  (value) => value === "" ? undefined : value,
+  z.string().min(1).optional()
+);
+const optionalPort = z.preprocess(
+  (value) => value === "" ? undefined : value,
+  z.coerce.number().int().min(1).max(65535).optional()
+);
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -21,6 +29,7 @@ const schema = z.object({
   OTP_TTL_MINUTES: z.coerce.number().int().min(1).max(15).default(5),
   OTP_APPROVAL_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(30),
+  DEMO_TELEGRAM_ONLY_AUTH: booleanFromString,
   TELEGRAM_BOT_TOKEN: z.string().min(1),
   TELEGRAM_CHAT_ID: z.string().regex(/^-?\d+$/),
   TELEGRAM_ADMIN_USER_ID: z.string().regex(/^\d+$/),
@@ -29,15 +38,26 @@ const schema = z.object({
     .refine((value) => value.startsWith("https://"))
     .refine((value) => !new URL(value).hostname.endsWith(".example.com") && new URL(value).hostname !== "example.com"),
   TELEGRAM_SETUP_TOKEN: z.string().min(32),
-  SMTP_HOST: z.string().min(1),
-  SMTP_PORT: z.coerce.number().int().min(1).max(65535),
-  SMTP_SECURE: booleanFromString,
-  SMTP_USER: z.string().min(1),
-  SMTP_PASSWORD: z.string().min(1),
-  SMTP_FROM: z.string().min(3),
+  SMTP_HOST: optionalNonEmptyString,
+  SMTP_PORT: optionalPort,
+  SMTP_SECURE: z.preprocess((value) => value === "" ? undefined : value, booleanFromString),
+  SMTP_USER: optionalNonEmptyString,
+  SMTP_PASSWORD: optionalNonEmptyString,
+  SMTP_FROM: z.preprocess((value) => value === "" ? undefined : value, z.string().min(3).optional()),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).optional(),
   TRUSTED_PROXIES: z.string().optional()
 }).superRefine((values, ctx) => {
+  if (!values.DEMO_TELEGRAM_ONLY_AUTH) {
+    for (const key of ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"] as const) {
+      if (values[key] === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: "Required unless DEMO_TELEGRAM_ONLY_AUTH=true."
+        });
+      }
+    }
+  }
   if (values.NODE_ENV === "production" && !values.APP_ORIGIN.startsWith("https://")) {
     ctx.addIssue({
       code: "custom",

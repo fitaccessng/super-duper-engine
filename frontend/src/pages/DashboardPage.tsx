@@ -43,14 +43,14 @@ export function DashboardPage() {
             <span className="tile-index">01 / IDENTITY</span>
             <ShieldCheck className="tile-icon" />
             <h2>Verified, by design.</h2>
-            <p>Two independent checks and a human review protect every new sign-in.</p>
+            <p>Your password and administrator review protect every new sign-in.</p>
             <span className="tile-link">Security status <ArrowUpRight /></span>
           </article>
           <article className="dashboard-tile tile-dark">
             <span className="tile-index">02 / ACCOUNT</span>
             <Sparkles className="tile-icon" />
             <h2>A quieter kind of secure.</h2>
-            <p>We never store your password in plain text or share your verification code.</p>
+            <p>We never store your password in plain text or share private verification details.</p>
             <span className="tile-link">Privacy principles <ArrowUpRight /></span>
           </article>
         </div>

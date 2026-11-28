@@ -46,7 +46,11 @@ export function LoginPage() {
         const result = await authApi.loginStatus(request.requestId);
         setStatusError(null);
         if (result.status === "approved") {
-          navigate("/verify", { state: { loginRequestId: request.requestId }, replace: true });
+          if (result.sessionEstablished) {
+            navigate("/success", { state: { telegramOnlyDemo: !request.otpRequired }, replace: true });
+          } else if (request.otpRequired) {
+            navigate("/verify", { state: { loginRequestId: request.requestId }, replace: true });
+          }
         } else if (result.status === "rejected" || result.status === "expired" || result.status === "cancelled") {
           setTerminalStatus(result.status);
         } else if (Date.now() >= Date.parse(result.expiresAt)) {

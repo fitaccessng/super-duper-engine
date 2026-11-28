@@ -41,6 +41,7 @@ model LoginApproval {
   decidedAt                DateTime?
   decidedByTelegramUserId  String?
   currentOtpVerificationId String?          @unique @db.Uuid
+  sessionIssuedAt          DateTime?
   createdAt                DateTime         @default(now())
   user                     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   otpVerifications         OtpVerification[] @relation("LoginOtpVerifications")

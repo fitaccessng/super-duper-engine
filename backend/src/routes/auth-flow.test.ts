@@ -124,7 +124,7 @@ class MemoryPrisma {
 
   readonly loginApproval = {
     create: async ({ data }: { data: Row }) => {
-      const row = { id: this.nextId("login"), status: "PENDING", ...data };
+      const row = { id: this.nextId("login"), status: "PENDING", sessionIssuedAt: null, ...data };
       this.loginApprovals.set(row.id, row);
       return row;
     },
@@ -239,7 +239,7 @@ class MemoryPrisma {
   }
 }
 
-async function harness() {
+async function harness(demoTelegramOnlyAuth = false) {
   const db = new MemoryPrisma();
   const emails: Array<{ code: string; to: string }> = [];
   let opaqueSequence = 0;
@@ -264,6 +264,7 @@ async function harness() {
     audit: () => undefined,
     opaqueId,
     sessionSecret: () => `opaque-session-secret-${++sessionSequence}-xxxxxxxx`,
+    loginSessionSecret: (requestId) => `demo-session-secret:${requestId}`,
     hashSessionSecret: fakeHashSession,
     sessionExpiresAt: (rememberMe: boolean) => new Date(Date.now() + (rememberMe ? 30 : 1) * 86_400_000),
     setSessionCookie: (res, secret, expiresAt) => {
@@ -276,11 +277,12 @@ async function harness() {
     sendOtpEmail: async (to, code) => { emails.push({ to, code }); },
     hashPassword: async () => "unused",
     verifyPassword: async (hash, password) => hash === "valid-password-hash" && password === "correct-password",
-    sendApprovalMessage: async () => undefined
+    sendApprovalMessage: async () => undefined,
+    demoTelegramOnlyAuth
   }));
   app.use("/api/telegram", createTelegramRouter({
     prisma: fakeDatabase,
-    env,
+    env: { ...env, DEMO_TELEGRAM_ONLY_AUTH: demoTelegramOnlyAuth },
     audit: () => undefined,
     opaqueId,
     generateOtpCode,
@@ -317,6 +319,8 @@ async function harness() {
 
   const post = (path: string, body: unknown) =>
     request(path, "POST", body, { origin: env.APP_ORIGIN });
+  const loginStatus = (requestId: string) =>
+    request(`/api/auth/login-status/${requestId}`, "GET", undefined, { origin: env.APP_ORIGIN });
   const webhook = (update_id: number, data: string, fromId = 4242) =>
     request("/api/telegram/webhook", "POST", {
       update_id,
@@ -328,6 +332,7 @@ async function harness() {
     emails,
     request,
     post,
+    loginStatus,
     webhook,
     async close() {
       server.close();
@@ -335,6 +340,53 @@ async function harness() {
     }
   };
 }
+
+test("Telegram-only demo approval issues a session without email OTP", async () => {
+  const h = await harness(true);
+  try {
+    const login = await h.post("/api/auth/login", { userId: "alice", password: "correct-password", rememberMe: true });
+    assert.equal(login.response.status, 202);
+    const loginId = login.body.requestId as string;
+    await h.webhook(70, `la:a:${loginId}`);
+    assert.equal(h.emails.length, 0);
+    assert.equal(h.db.otpVerifications.size, 0);
+
+    const beforeApproval = await h.loginStatus(loginId);
+    assert.equal(beforeApproval.body.status, "approved");
+    assert.equal(beforeApproval.body.sessionEstablished, true);
+    const cookieHeader = beforeApproval.response.headers.get("set-cookie");
+    assert.ok(cookieHeader);
+    const cookie = cookieHeader!.split(";")[0]!;
+    assert.deepEqual((await h.request("/api/auth/me", "GET", undefined, { cookie })).body, { userId: "alice" });
+    assert.equal(h.db.sessions.size, 1);
+
+    const subsequentPoll = await h.loginStatus(loginId);
+    assert.equal(subsequentPoll.body.sessionEstablished, true);
+    assert.equal(subsequentPoll.response.headers.get("set-cookie")?.split(";")[0], cookie);
+    assert.equal(h.db.sessions.size, 1);
+
+    const logout = await h.request("/api/auth/logout", "POST", {}, { origin: env.APP_ORIGIN, cookie });
+    assert.equal(logout.response.status, 204);
+    const afterLogoutPoll = await h.loginStatus(loginId);
+    assert.equal(afterLogoutPoll.body.sessionEstablished, false);
+    assert.equal(afterLogoutPoll.response.headers.get("set-cookie"), null);
+
+    for (const [path, body] of [
+      ["/api/auth/otp/verify", { requestId: loginId, code: "123456" }],
+      ["/api/auth/otp/resend", { requestId: loginId }],
+      ["/api/auth/otp/cancel", { requestId: loginId }]
+    ] as const) {
+      const disabled = await h.post(path, body);
+      assert.equal(disabled.response.status, 409);
+      assert.match(disabled.body.error, /disabled in Telegram-only demo mode/i);
+    }
+    const otpStatus = await h.request(`/api/auth/otp-status/${loginId}`, "GET", undefined, { origin: env.APP_ORIGIN });
+    assert.equal(otpStatus.response.status, 409);
+    assert.match(otpStatus.body.error, /disabled in Telegram-only demo mode/i);
+  } finally {
+    await h.close();
+  }
+});
 
 test("credentials, rejection, expiry, unauthorized and replayed callbacks", async () => {
   const h = await harness();

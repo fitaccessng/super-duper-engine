@@ -1,0 +1,46 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci --prefix backend && npm ci --prefix frontend",
+  "buildCommand": "npm --prefix backend run build && npm --prefix frontend run build",
+  "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "backend/{package.json,dist/**,node_modules/.prisma/client/**,node_modules/@prisma/client/**,prisma/schema.prisma}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api",
+      "destination": "/api?__vercel_path=/api"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api?__vercel_path=/api/:path*"
+    },
+    {
+      "source": "/blog",
+      "destination": "/api?__vercel_path=/blog"
+    },
+    {
+      "source": "/blog/:slug",
+      "destination": "/api?__vercel_path=/blog/:slug"
+    },
+    {
+      "source": "/robots.txt",
+      "destination": "/api?__vercel_path=/robots.txt"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api?__vercel_path=/sitemap.xml"
+    },
+    {
+      "source": "/healthz",
+      "destination": "/api?__vercel_path=/healthz"
+    },
+    {
+      "source": "/:path*",
+      "destination": "/index.html"
+    }
+  ]
+}

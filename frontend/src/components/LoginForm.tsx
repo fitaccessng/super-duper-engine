@@ -85,7 +85,7 @@ export function LoginForm({
       <button className="button button-primary login-submit" type="submit" disabled={busy}>
         {busy ? <LoadingSpinner label="Signing in" /> : <>Continue securely <span aria-hidden="true">→</span></>}
       </button>
-      <p className="form-footnote">Access is protected by administrator review and email verification.</p>
+      <p className="form-footnote">Access requires valid credentials and administrator approval.</p>
     </form>
   );
 }

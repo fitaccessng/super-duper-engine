@@ -151,6 +151,35 @@ Set the same required backend environment variables listed above in Railway's se
 
 If Railway still shows “Application failed to respond”, inspect the deployment's **Build Logs** and **Deploy Logs**. Startup validates all required variables before it binds the port, then runs `prisma migrate deploy`; a missing environment variable or an unreachable PostgreSQL server will cause startup to exit. Confirm the logs show `server.started`, the service is listening on Railway's injected `PORT`, and the `/healthz` check returns HTTP 200. Never paste secret values when sharing logs.
 
+## Deploying on Vercel
+
+The root `vercel.json` builds the Vite frontend as static output and routes `/api/*`, crawler-facing blog pages, `robots.txt`, `sitemap.xml`, and `/healthz` to one Express serverless function. Other client routes fall back to the SPA. The function skips Express static-file serving because Vercel serves `frontend/dist` directly.
+
+From the project root, authenticate and link the project in your own Vercel account:
+
+```sh
+npx vercel login
+npx vercel link
+```
+
+In the linked Vercel project's encrypted Environment Variables, configure `NODE_ENV=production`, `APP_ORIGIN`, `DATABASE_URL`, `APP_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_ADMIN_USER_ID`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_WEBHOOK_URL`, `TELEGRAM_SETUP_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM`. Also set `TRUST_PROXY_HOPS=1`; do not set `TRUSTED_PROXIES`. Set `APP_ORIGIN` to the exact public HTTPS origin assigned to the Vercel project and `TELEGRAM_WEBHOOK_URL` to `${APP_ORIGIN}/api/telegram/webhook`. Keep all credentials in Vercel's environment settings; `.vercelignore` excludes local `.env` files.
+
+Deploy from your authenticated terminal after setting the variables:
+
+```sh
+npx vercel deploy --prod
+```
+
+The production PostgreSQL database must already have the Prisma migrations applied; migrations must not run on serverless cold starts. Run future migrations once as a release operation from a trusted environment. After deployment, verify `/healthz`, `/api/auth/me`, `/blog`, `/robots.txt`, and `/sitemap.xml`. If a function fails, inspect Vercel Function Logs for missing runtime variables or database connectivity and redact secrets before sharing logs.
+
+## Telegram-only demo authentication
+
+Production/default authentication remains unchanged: a valid password starts a Telegram administrator review; after approval, the user must verify an email OTP and receive a second Telegram approval before a session is issued. SMTP configuration remains required in this mode.
+
+For a demo only, set `DEMO_TELEGRAM_ONLY_AUTH=true`. A valid password login still requires approval from the configured Telegram administrator; that approval becomes the final step, and the browser receives its session while polling the approved login. Do not configure SMTP in this mode. The database, `APP_ORIGIN`, `APP_SECRET`, Telegram bot/chat/admin IDs, webhook secret, webhook URL, and setup token remain required and validated at startup. The flag defaults to `false`; remove or set it to `false` to restore the production flow.
+
+This mode intentionally removes email OTP as an independent verification step and is less secure than the default. Use it only for controlled demos—not production or accounts requiring production-grade multi-factor authentication. OTP API endpoints return HTTP 409 while the demo flag is enabled; old email-OTP approvals cannot be completed in demo mode.
+
 ## Scripts and validation
 
 ```sh

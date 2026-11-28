@@ -1,6 +1,6 @@
-import express, { type ErrorRequestHandler } from "express";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import cookieParser from "cookie-parser";
-import helmet from "helmet";
+import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProduction } from "./config/env.js";
@@ -13,6 +13,14 @@ import { robotsHandler, sitemapHandler } from "./routes/blog-public.js";
 import blogHtmlRouter from "./routes/blog-html.js";
 
 export const app = express();
+const helmetModule: unknown = createRequire(import.meta.url)("helmet");
+function isHelmetFactory(value: unknown): value is () => RequestHandler {
+  return typeof value === "function";
+}
+if (!isHelmetFactory(helmetModule)) {
+  throw new TypeError("Helmet did not export a middleware factory.");
+}
+const helmet = helmetModule;
 
 if (env.TRUST_PROXY_HOPS !== undefined) {
   app.set("trust proxy", env.TRUST_PROXY_HOPS);
@@ -43,7 +51,7 @@ app.use("/api/telegram", telegramRouter);
 app.use("/api/blog", blogRouter);
 app.use(blogHtmlRouter);
 
-if (isProduction) {
+if (isProduction && process.env.VERCEL !== "1") {
   const frontendDist = resolve(dirname(fileURLToPath(import.meta.url)), "../../frontend/dist");
   app.use(express.static(frontendDist, { index: false, maxAge: "1h" }));
   app.use((req, res, next) => {

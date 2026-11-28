@@ -3,11 +3,13 @@ export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired" | "
 export interface ApprovalResponse {
   status: ApprovalStatus;
   expiresAt: string;
+  sessionEstablished?: boolean;
 }
 
 export interface LoginResponse {
   requestId: string;
   expiresAt: string;
+  otpRequired: boolean;
 }
 
 export interface OtpResponse {

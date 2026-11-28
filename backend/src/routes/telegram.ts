@@ -85,7 +85,7 @@ router.post("/webhook", webhookLimit, async (req, res) => {
   const action = callback ? parseAction(callback.data) : null;
   const isAdmin = callback?.from.id.toString() === env.TELEGRAM_ADMIN_USER_ID;
 
-  const possibleCode = action?.kind === "login" && action.approve ? generateOtpCode() : null;
+  const possibleCode = !env.DEMO_TELEGRAM_ONLY_AUTH && action?.kind === "login" && action.approve ? generateOtpCode() : null;
   const possibleHash = possibleCode ? await hashOtp(possibleCode) : null;
   const outcome = await prisma.$transaction(async (tx) => {
     const inserted = await tx.telegramUpdate.createMany({
@@ -96,6 +96,7 @@ router.post("/webhook", webhookLimit, async (req, res) => {
     if (!callback) return { kind: "accepted" as const };
     if (!isAdmin) return { kind: "unauthorized" as const };
     if (!action) return { kind: "invalid" as const };
+    if (env.DEMO_TELEGRAM_ONLY_AUTH && action.kind === "otp") return { kind: "otp-disabled" as const };
 
     if (action.kind === "login") {
       const approval = await tx.loginApproval.findUnique({
@@ -118,6 +119,10 @@ router.post("/webhook", webhookLimit, async (req, res) => {
       if (!action.approve) {
         audit("approval.login.rejected", { accountId: approval.userId });
         return { kind: "rejected" as const };
+      }
+      if (env.DEMO_TELEGRAM_ONLY_AUTH) {
+        audit("approval.login.approved", { accountId: approval.userId });
+        return { kind: "login-approved-demo" as const };
       }
 
       const user = await tx.user.findUniqueOrThrow({
@@ -195,11 +200,13 @@ router.post("/webhook", webhookLimit, async (req, res) => {
     }
   }
   if (callback) {
-    const answer = outcome.kind === "approved" || outcome.kind === "login-approved"
+    const answer = outcome.kind === "approved" || outcome.kind === "login-approved" || outcome.kind === "login-approved-demo"
       ? "Approved"
       : outcome.kind === "rejected"
         ? "Rejected"
-        : outcome.kind === "unauthorized"
+        : outcome.kind === "otp-disabled"
+          ? "Email OTP is disabled in demo mode"
+          : outcome.kind === "unauthorized"
           ? "Not authorized"
           : "This request is no longer available";
     try {
