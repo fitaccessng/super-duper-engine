@@ -36,7 +36,40 @@ The CLI requires `--confirm-email-verified` as an explicit operator attestation 
 
 ## HTTP API
 
-All JSON requests must use `Content-Type: application/json`. IDs in public API paths/bodies are cryptographically random opaque identifiers, separate from internal database IDs. Approval status values are `pending`, `approved`, `rejected`, `expired`, or `cancelled`; `expiresAt` values are ISO-8601 UTC timestamps.
+### Blog publishing
+
+Blog administrators are separate from regular application accounts. There is no unrestricted signup endpoint. An operator with database access creates a one-time invitation:
+
+```sh
+npm run blog:invite -- --expires-hours=24
+```
+
+The CLI stores only a SHA-256 hash of a randomly generated high-entropy invite code; the plaintext is printed once for secure delivery. Codes expire in 1–168 hours (24 by default), and registration consumes a code atomically so concurrent registration attempts cannot reuse it. Do not put codes in source control, URLs, logs, or shell history. Registration creates the admin account; the admin then logs in.
+
+| Method and path | Request / response |
+|---|---|
+| `POST /api/blog/admin/signup` | `{ "inviteCode", "email", "displayName", "password" }` → `201 { "admin" }`. Requires exact `Origin`; password is 12–128 characters and stored using Argon2id. |
+| `POST /api/blog/admin/login` | `{ "email", "password" }` → `{ "admin", "expiresAt" }`; sets a distinct HttpOnly admin session cookie. Invalid credentials return a generic `401`. |
+| `GET /api/blog/admin/me` | Admin session profile or `401`. |
+| `POST /api/blog/admin/logout` | Requires exact `Origin`, revokes the admin session, clears its cookie; `204`. |
+| `GET /api/blog/admin/posts?status=all\|draft\|published&page=1&limit=20` | Authenticated paginated editorial list; draft/published filter optional. |
+| `GET /api/blog/admin/posts/:id` | Authenticated editorial detail, including drafts and Markdown source. |
+| `POST /api/blog/admin/posts` | Authenticated; creates a post from `{ "title", "slug", "excerpt", "bodyMarkdown", "seoTitle"?, "seoDescription"?, "status": "draft" \| "published" }`. Status defaults to `draft` if omitted. |
+| `PATCH /api/blog/admin/posts/:id` | Authenticated; updates supplied post fields, including optional `status`. Slugs must be lowercase kebab-case and unique. |
+| `POST /api/blog/admin/posts/:id/publish` | Authenticated; publishes a post. |
+| `POST /api/blog/admin/posts/:id/unpublish` | Authenticated; returns a post to draft status. |
+| `GET /api/blog/posts?page=1&limit=20` | Public paginated list of published posts only (maximum 50 per page). |
+| `GET /api/blog/posts/:slug` | Public published post detail, including `bodyMarkdown`. Drafts return `404`. |
+| `GET /sitemap.xml` | Sitemap containing published blog URLs only. Also available at `/api/blog/sitemap.xml`. |
+| `GET /robots.txt` | Allows blog pages and disallows admin/auth paths. Also available at `/api/blog/robots.txt`. |
+| `GET /blog` | Server-rendered, indexable article listing. |
+| `GET /blog/:slug` | Server-rendered published article with SEO/social metadata and HTML-disabled Markdown rendering. Missing or draft content returns a noindex `404`. |
+
+Public post data includes title, slug, excerpt, SEO title/description, author display name, status, and creation/publication dates. API detail responses additionally contain original Markdown source. HTML rendering escapes raw HTML and permits only safe link protocols. The JSON body limit is 128 KiB to accommodate Markdown text.
+
+The former `/api/blog/auth/register|login|me|logout` paths remain available as compatibility aliases. Invite generation is operator-only via CLI; no HTTP invite-generation endpoint is provided. Production reverse proxies must route `/blog`, `/blog/*`, `/api/*`, `/robots.txt`, and `/sitemap.xml` to the backend before the SPA fallback. Otherwise the SPA's global noindex HTML can mask the server-rendered pages; see the root README for an Nginx routing example.
+
+All JSON requests must use `Content-Type: application/json`. Approval workflow IDs are cryptographically random opaque identifiers, separate from internal database IDs; blog content uses human-readable slugs. Approval status values are `pending`, `approved`, `rejected`, `expired`, or `cancelled`; `expiresAt` values are ISO-8601 UTC timestamps.
 
 | Method and path | Request / response |
 |---|---|
@@ -74,6 +107,9 @@ npm run typecheck
 npm test
 npm run db:migrate   # apply committed Prisma migrations (DATABASE_URL required)
 npm run user:create  # provision an account interactively
+npm run blog:invite  # generate a one-time blog admin invite
 ```
+
+The blog feature requires applying the new `20261127040000_blog_publishing` migration before use. `APP_ORIGIN` already supplies canonical sitemap URLs and exact-origin checks; no new environment variables are required.
 
 `npm test` includes HTTP-level workflow tests with an in-memory Prisma-compatible fake and mocked Telegram/SMTP/Argon2 boundaries. They cover credential outcomes, approval and expiry, OTP failure/resend/approval/rejection, callback authorization/replay, cancellation, and session access. They do not replace PostgreSQL concurrency/migration tests or live provider delivery tests.

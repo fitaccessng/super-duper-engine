@@ -104,3 +104,57 @@ model TelegramUpdate {
   updateId   BigInt   @id
   processedAt DateTime @default(now())
 }
+
+model BlogAdmin {
+  id           String             @id @default(uuid()) @db.Uuid
+  email        String             @unique
+  displayName  String             @db.VarChar(120)
+  passwordHash String
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  sessions     BlogAdminSession[]
+  posts        BlogPost[]
+}
+
+model BlogAdminInvite {
+  id         String    @id @default(uuid()) @db.Uuid
+  codeHash   String    @unique @db.VarChar(64)
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  consumedAt DateTime?
+
+  @@index([expiresAt])
+}
+
+model BlogAdminSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  adminId   String    @db.Uuid
+  secretHash String   @unique @db.VarChar(64)
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  lastSeenAt DateTime?
+  admin     BlogAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, expiresAt])
+  @@index([expiresAt])
+}
+
+model BlogPost {
+  id                String    @id @default(uuid()) @db.Uuid
+  authorId          String    @db.Uuid
+  title             String    @db.VarChar(200)
+  slug              String    @unique @db.VarChar(180)
+  excerpt           String    @db.VarChar(500)
+  bodyMarkdown      String    @db.Text
+  seoTitle          String?   @db.VarChar(200)
+  seoDescription    String?   @db.VarChar(320)
+  authorDisplayName String    @db.VarChar(120)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  publishedAt       DateTime?
+  author            BlogAdmin @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([publishedAt, createdAt])
+  @@index([authorId])
+}

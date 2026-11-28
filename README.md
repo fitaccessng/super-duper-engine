@@ -69,9 +69,77 @@ All routes are served under `/api`. Request IDs are random opaque public identif
 
 See [backend/README.md](./backend/README.md) for request/response details, environment configuration, expiry behavior, and security notes.
 
-## Search and link previews
+## Journal and publishing
 
-The frontend sets page-specific titles and descriptions and provides Open Graph and Twitter card metadata. Since this application contains private authentication flows rather than public content, all routes are marked `noindex` and `robots.txt` disallows crawling. Do not remove these privacy directives unless the app is intentionally redesigned to include public, indexable pages.
+- Read public articles at `/blog`; article pages use their own SEO title and description, canonical URL, Open Graph/Twitter metadata, and BlogPosting structured data.
+- Admins sign in at `/admin/login`. Admin registration at `/admin/signup` requires a single-use invitation created by an operator; public visitors cannot self-assign admin access.
+- The publishing studio supports Markdown editing and preview, drafts, publishing, and editable search metadata. Drafts remain private.
+- See [backend/README.md](./backend/README.md) for creating administrator invitations and configuring the public sitemap and robots directives.
+
+Authentication and administrator routes remain `noindex`; public journal pages are server-rendered with indexable metadata and article text. The backend serves crawler-ready HTML for `GET /blog` and `GET /blog/:slug`, including canonical, robots, Open Graph/Twitter metadata, safe Markdown-derived article HTML, and BlogPosting structured data. It returns published content only; missing/draft articles return `404` and `noindex`.
+
+The frontend `index.html` intentionally has a site-wide `noindex` tag. The production Docker image serves the frontend SPA, API, and crawler-rendered blog pages from one Express origin, with `/blog`, `/blog/*`, `/robots.txt`, and `/sitemap.xml` handled before the SPA fallback. If you deploy the frontend and backend separately, your reverse proxy/CDN must preserve this routing order; otherwise crawlers will see the noindex SPA shell instead of article HTML.
+
+Example Nginx routing (replace `backend:3000` with the private backend upstream; HTTPS should terminate at the trusted proxy):
+
+```nginx
+location = /blog {
+    proxy_pass http://backend:3000/blog;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location ^~ /blog/ {
+    proxy_pass http://backend:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location = /robots.txt {
+    proxy_pass http://backend:3000/robots.txt;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location = /sitemap.xml {
+    proxy_pass http://backend:3000/sitemap.xml;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location ^~ /api/ {
+    proxy_pass http://backend:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location / {
+    try_files $uri $uri/ /index.html;
+}
+```
+
+Set backend `TRUSTED_PROXIES` only to the actual reverse-proxy IPs and `APP_ORIGIN` to the canonical public HTTPS origin. For local crawler/HTML checks, request `http://localhost:3000/blog` directly; Vite's existing dev proxy only forwards `/api`. The frontend can continue using the blog APIs for interactive/admin features, while these backend HTML routes are the canonical crawlable public pages.
+
+## Deploying with DockHive Drone
+
+Connect this repository in DockHive and ask Drone to deploy the root `Dockerfile`. It builds both apps into one service: Express serves the Vite SPA, API, and indexable blog pages on port `3000`. Container startup applies committed Prisma migrations before starting the API. Configure DockHive's service port as `3000` and use the generated public HTTPS origin for `APP_ORIGIN`.
+
+Add these values in DockHive's encrypted app environment settings; do not commit them or copy local `.env` files into the deployment:
+
+- `APP_ORIGIN`: the exact public origin, for example `https://your-app.dockhive.app` (no path or trailing slash).
+- `DATABASE_URL`: the production PostgreSQL URL; rotate any database password previously shared in chat.
+- `APP_SECRET`: unique random secret of at least 32 characters.
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_ADMIN_USER_ID`.
+- `TELEGRAM_WEBHOOK_SECRET`: random value matching `[A-Za-z0-9_-]`, at least 32 characters.
+- `TELEGRAM_WEBHOOK_URL`: `${APP_ORIGIN}/api/telegram/webhook`.
+- `TELEGRAM_SETUP_TOKEN`: separate random secret of at least 32 characters.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`.
+- `PORT=3000` if DockHive does not inject the service port automatically.
+- `TRUSTED_PROXIES`: only the actual DockHive ingress/proxy IPs if it terminates HTTPS before forwarding to the container; obtain the values from DockHive rather than trusting arbitrary forwarded headers.
+
+The Docker build accepts `VITE_SUPPORT_EMAIL` as a build argument (defaults to `support@example.com`). After Drone deploys and provides the public URL, configure the Telegram webhook by calling `POST /api/telegram/set-webhook` with the `X-Telegram-Setup-Token` header from a trusted operator environment. Do not place that token in a URL or browser code.
+
+Before deploying, ensure the database password and any previously disclosed bot token have been rotated. The container applies database migrations on startup; keep production backups and avoid running multiple application versions with incompatible schema changes concurrently.
 
 ## Scripts and validation
 

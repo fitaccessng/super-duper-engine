@@ -1,11 +1,16 @@
 import express, { type ErrorRequestHandler } from "express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { env, isProduction } from "./config/env.js";
 import { audit } from "./lib/audit.js";
 import { HttpError } from "./lib/http.js";
 import authRouter from "./routes/auth.js";
 import telegramRouter from "./routes/telegram.js";
+import blogRouter from "./routes/blog.js";
+import { robotsHandler, sitemapHandler } from "./routes/blog-public.js";
+import blogHtmlRouter from "./routes/blog-html.js";
 
 export const app = express();
 
@@ -23,14 +28,32 @@ app.use((req, _res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: "16kb", strict: true }));
+app.use(express.json({ limit: "128kb", strict: true }));
 app.use(cookieParser());
 
 app.get("/healthz", (_req, res) => {
   res.json({ status: "ok" });
 });
+app.get("/robots.txt", robotsHandler);
+app.get("/sitemap.xml", sitemapHandler);
 app.use("/api/auth", authRouter);
 app.use("/api/telegram", telegramRouter);
+app.use("/api/blog", blogRouter);
+app.use(blogHtmlRouter);
+
+if (isProduction) {
+  const frontendDist = resolve(dirname(fileURLToPath(import.meta.url)), "../../frontend/dist");
+  app.use(express.static(frontendDist, { index: false, maxAge: "1h" }));
+  app.use((req, res, next) => {
+    if (req.method !== "GET" || req.path === "/api" || req.path.startsWith("/api/")) {
+      next();
+      return;
+    }
+    res.sendFile(resolve(frontendDist, "index.html"), (error) => {
+      if (error) next(error);
+    });
+  });
+}
 
 app.use((_req, res) => {
   res.status(404).json({ error: "Not found." });

@@ -1,2 +1,12 @@
 User-agent: *
-Disallow: /
+Allow: /blog
+Disallow: /admin
+Disallow: /login
+Disallow: /verify
+Disallow: /success
+Disallow: /dashboard
+Disallow: /unauthorized
+Disallow: /api/auth/
+Disallow: /api/telegram/
+Disallow: /api/blog/admin/
+Disallow: /api/blog/auth/

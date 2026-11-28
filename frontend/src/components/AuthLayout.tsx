@@ -6,6 +6,7 @@ interface AuthLayoutProps {
 }
 
 const FOOTER_LINKS = [
+  "Journal",
   "Terms of Use",
   "Privacy",
   "Optimal Settings",
@@ -78,7 +79,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             {FOOTER_LINKS.map((label) => (
               <a
                 key={label}
-                href={`#${label.toLowerCase().replace(/\s+/g, "-")}`}
+                href={label === "Journal" ? "/blog" : `#${label.toLowerCase().replace(/\s+/g, "-")}`}
                 className="hover:underline text-white/95"
               >
                 {label}
